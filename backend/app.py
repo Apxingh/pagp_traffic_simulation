@@ -1,6 +1,7 @@
 """FastAPI adapter for the C++ OpenMP simulation engine (JSON-lines IPC)."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import subprocess
@@ -130,7 +131,26 @@ class EngineBridge:
             await proc.wait()
 
 
-app = FastAPI(title="Traffic Simulation Engine API", version="3.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global tick_task
+    await engine.start()
+    await refresh_frame({"command": "configure", "threads": runtime["threads"],
+                         "policy": runtime["policy"], "signal_mode": runtime["signal_mode"]})
+    tick_task = asyncio.create_task(tick_engine())
+    try:
+        yield
+    finally:
+        if tick_task:
+            tick_task.cancel()
+            try:
+                await tick_task
+            except asyncio.CancelledError:
+                pass
+        await engine.stop()
+
+
+app = FastAPI(title="Traffic Simulation Engine API", version="3.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
                    allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
 engine = EngineBridge()
@@ -159,26 +179,6 @@ async def tick_engine():
             runtime["frame"] = {"error": str(error), "step": 0, "vehicles": [], "edges": [], "signals": []}
             runtime["is_running"] = False
         await asyncio.sleep(0.04)
-
-
-@app.on_event("startup")
-async def startup():
-    global tick_task
-    await engine.start()
-    await refresh_frame({"command": "configure", "threads": runtime["threads"],
-                         "policy": runtime["policy"], "signal_mode": runtime["signal_mode"]})
-    tick_task = asyncio.create_task(tick_engine())
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    if tick_task:
-        tick_task.cancel()
-        try:
-            await tick_task
-        except asyncio.CancelledError:
-            pass
-    await engine.stop()
 
 
 def require_engine_frame() -> dict:
@@ -250,7 +250,7 @@ async def reset_simulation():
 
 @app.post("/api/simulation/config")
 async def configure_simulation(request: ConfigRequest):
-    values = request.dict(exclude_unset=True)
+    values = request.model_dump(exclude_unset=True)
     if "policy" in values and values["policy"] not in {"STATIC", "DYNAMIC", "GUIDED", "CONGESTION_ADAPTIVE"}:
         raise HTTPException(422, "Unsupported OpenMP schedule")
     if "signal_mode" in values and values["signal_mode"] not in {"FIXED_TIME", "ACTUATED_ADAPTIVE", "MAX_PRESSURE"}:
@@ -276,7 +276,7 @@ async def select_scenario(request: ScenarioRequest):
     runtime["scenario"] = request.scenario
     if request.scenario == "PEAK_HOUR": runtime["vehicles"] = 2400
     elif request.scenario in {"ACCIDENT", "EMERGENCY"}: runtime["vehicles"] = 1500
-    elif request.scenario == "BASELINE": runtime["vehicles"] = 1200
+    elif request.scenario in {"BASELINE", "ADAPTIVE_SIGNALS"}: runtime["vehicles"] = 1200
     frame = await refresh_frame({"command": "scenario", "scenario": runtime["scenario"],
                                  "vehicles": runtime["vehicles"]})
     if request.scenario == "ADAPTIVE_SIGNALS": runtime["signal_mode"] = "ACTUATED_ADAPTIVE"

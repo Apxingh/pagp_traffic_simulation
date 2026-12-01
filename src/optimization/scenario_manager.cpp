@@ -64,7 +64,7 @@ void ScenarioManager::blockRoadSegment(int64_t edge_id, bool blocked) {
 void ScenarioManager::spawnEmergencyVehicle(const Vec2d& start, const Vec2d& destination) {
     const int64_t start_node = network_->findNearestNode(start);
     const int64_t destination_node = network_->findNearestNode(destination);
-    if (start_node == 0 || destination_node == 0 || start_node == destination_node) return;
+    if (start_node <= 0 || destination_node <= 0 || start_node == destination_node) return;
 
     const auto edge_path = network_->findPathAStar(start_node, destination_node, true);
     if (edge_path.empty()) return;
@@ -170,68 +170,64 @@ std::vector<VehicleSnapshot> ScenarioManager::generateScenarioVehicles(int count
 std::pair<ScenarioReport, ScenarioReport> ScenarioManager::runComparativeStudy(
     ScenarioType scenario, int vehicle_count, int simulation_steps, double dt) {
 
-    // 1. Run Baseline Condition
     setScenario(scenario);
-    signal_manager_.setMode(SignalControlMode::FIXED_TIME);
 
-    ParallelSimulationEngine engine_base(4);
-    auto base_vehicles = generateScenarioVehicles(vehicle_count);
-    engine_base.initializeVehicles(base_vehicles);
+    auto run_condition = [&](SignalControlMode mode, const std::string& suffix) {
+        signal_manager_.resetSignals();
+        signal_manager_.setMode(mode);
 
-    for (int s = 0; s < simulation_steps; ++s) {
-        signal_manager_.step(dt);
-        engine_base.step(dt);
-    }
+        ParallelSimulationEngine engine(4);
+        engine.setSignalManager(&signal_manager_);
+        auto vehicles = generateScenarioVehicles(vehicle_count);
+        engine.initializeVehicles(vehicles);
 
-    ScenarioReport rep_base;
-    rep_base.scenario_name = getScenarioName(scenario) + " (Baseline / Fixed-Time)";
-    rep_base.simulated_duration_s = simulation_steps * dt;
-    rep_base.total_vehicles = base_vehicles.size();
+        for (int s = 0; s < simulation_steps; ++s) {
+            std::vector<SpatialEntity> entities;
+            entities.reserve(engine.getCurrentBuffer().size());
+            for (const auto& vehicle : engine.getCurrentBuffer()) {
+                if (vehicle.is_arrived) continue;
+                SpatialEntity entity;
+                entity.id = vehicle.id;
+                entity.position = vehicle.position;
+                entity.heading = vehicle.heading;
+                entity.lane_id = vehicle.lane_id;
+                entity.road_id = vehicle.road_id;
+                entity.speed = vehicle.speed;
+                entity.length = vehicle.profile.length;
+                entity.is_emergency = vehicle.profile.is_emergency && vehicle.profile.siren_active;
+                entities.push_back(entity);
+            }
+            signal_manager_.updateQueues(entities);
+            signal_manager_.step(dt);
+            engine.step(dt);
+        }
 
-    double total_speed = 0.0, total_wait = 0.0, total_travel = 0.0;
-    std::size_t completed = 0;
-    for (const auto& v : engine_base.getCurrentBuffer()) {
-        total_speed += v.speed;
-        total_wait += v.wait_time;
-        total_travel += v.total_travel_time;
-        if (v.is_arrived) completed++;
-    }
-    std::size_t active = rep_base.total_vehicles;
-    rep_base.completed_trips = completed;
-    rep_base.average_speed_mps = active > 0 ? (total_speed / active) : 0.0;
-    rep_base.average_waiting_time_s = active > 0 ? (total_wait / active) : 0.0;
-    rep_base.average_travel_time_s = active > 0 ? (total_travel / active) : 0.0;
-    rep_base.max_queue_length = signal_manager_.getTotalQueuedVehicles();
+        ScenarioReport report;
+        report.scenario_name = getScenarioName(scenario) + suffix;
+        report.simulated_duration_s = simulation_steps * dt;
+        report.total_vehicles = vehicles.size();
 
-    // 2. Run Optimized Condition
-    signal_manager_.setMode(SignalControlMode::ACTUATED_ADAPTIVE);
+        double total_speed = 0.0;
+        double total_wait = 0.0;
+        double total_travel = 0.0;
+        std::size_t completed = 0;
+        for (const auto& v : engine.getCurrentBuffer()) {
+            total_speed += v.speed;
+            total_wait += v.wait_time;
+            total_travel += v.total_travel_time;
+            if (v.is_arrived) completed++;
+        }
+        const std::size_t total = report.total_vehicles;
+        report.completed_trips = completed;
+        report.average_speed_mps = total > 0 ? (total_speed / total) : 0.0;
+        report.average_waiting_time_s = total > 0 ? (total_wait / total) : 0.0;
+        report.average_travel_time_s = total > 0 ? (total_travel / total) : 0.0;
+        report.max_queue_length = signal_manager_.getTotalQueuedVehicles();
+        return report;
+    };
 
-    ParallelSimulationEngine engine_opt(4);
-    auto opt_vehicles = generateScenarioVehicles(vehicle_count);
-    engine_opt.initializeVehicles(opt_vehicles);
-
-    for (int s = 0; s < simulation_steps; ++s) {
-        signal_manager_.step(dt);
-        engine_opt.step(dt);
-    }
-
-    ScenarioReport rep_opt;
-    rep_opt.scenario_name = getScenarioName(scenario) + " (Optimized / Adaptive)";
-    rep_opt.simulated_duration_s = simulation_steps * dt;
-    rep_opt.total_vehicles = opt_vehicles.size();
-
-    total_speed = 0.0; total_wait = 0.0; total_travel = 0.0; completed = 0;
-    for (const auto& v : engine_opt.getCurrentBuffer()) {
-        total_speed += v.speed;
-        total_wait += v.wait_time;
-        total_travel += v.total_travel_time;
-        if (v.is_arrived) completed++;
-    }
-    rep_opt.completed_trips = completed;
-    rep_opt.average_speed_mps = active > 0 ? (total_speed / active) : 0.0;
-    rep_opt.average_waiting_time_s = active > 0 ? (total_wait / active) : 0.0;
-    rep_opt.average_travel_time_s = active > 0 ? (total_travel / active) : 0.0;
-    rep_opt.max_queue_length = signal_manager_.getTotalQueuedVehicles();
+    ScenarioReport rep_base = run_condition(SignalControlMode::FIXED_TIME, " (Baseline / Fixed-Time)");
+    ScenarioReport rep_opt = run_condition(SignalControlMode::ACTUATED_ADAPTIVE, " (Optimized / Adaptive)");
 
     // Calculate percentage improvements
     if (rep_base.average_waiting_time_s > 0.0) {

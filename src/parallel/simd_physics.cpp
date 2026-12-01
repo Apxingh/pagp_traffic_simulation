@@ -5,7 +5,7 @@
 #include <intrin.h>
 #endif
 
-#if defined(__AVX2__) || defined(_M_AMD64) || defined(_M_X64)
+#if defined(__AVX2__) || defined(_M_AMD64) || defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
 #define HAS_X86_INTRINSICS 1
 #endif
@@ -48,7 +48,13 @@ void SIMDPhysics::computeIDMBatchScalar(
     }
 }
 
-void SIMDPhysics::computeIDMBatch(
+#if defined(HAS_X86_INTRINSICS)
+namespace {
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((target("avx2")))
+#endif
+std::size_t computeIDMBatchAVX2(
     const double* __restrict speeds,
     const double* __restrict lead_speeds,
     const double* __restrict gaps,
@@ -57,10 +63,6 @@ void SIMDPhysics::computeIDMBatch(
     std::size_t count,
     const IDMParameters& params) {
 
-    std::size_t i = 0;
-
-#if defined(HAS_X86_INTRINSICS)
-    if (isAVX2Supported()) {
     const __m256d v0 = _mm256_set1_pd(std::max(0.1, params.desired_speed));
     const __m256d a_max = _mm256_set1_pd(params.max_acceleration);
     const __m256d s0 = _mm256_set1_pd(params.min_distance);
@@ -71,6 +73,7 @@ void SIMDPhysics::computeIDMBatch(
     const double denom_val = 2.0 * std::sqrt(std::max(0.1, params.max_acceleration * params.comfortable_decel));
     const __m256d two_sqrt_ab = _mm256_set1_pd(denom_val);
 
+    std::size_t i = 0;
     // Process 4 doubles per vector instruction
     for (; i + 4 <= count; i += 4) {
         __m256d v = _mm256_max_pd(zeros, _mm256_loadu_pd(speeds + i));
@@ -108,6 +111,26 @@ void SIMDPhysics::computeIDMBatch(
 
         _mm256_storeu_pd(accelerations + i, accel);
     }
+    return i;
+}
+
+} // namespace
+#endif
+
+void SIMDPhysics::computeIDMBatch(
+    const double* __restrict speeds,
+    const double* __restrict lead_speeds,
+    const double* __restrict gaps,
+    const int* __restrict has_leaders,
+    double* __restrict accelerations,
+    std::size_t count,
+    const IDMParameters& params) {
+
+    std::size_t i = 0;
+
+#if defined(HAS_X86_INTRINSICS)
+    if (isAVX2Supported()) {
+        i = computeIDMBatchAVX2(speeds, lead_speeds, gaps, has_leaders, accelerations, count, params);
     }
 #endif
 

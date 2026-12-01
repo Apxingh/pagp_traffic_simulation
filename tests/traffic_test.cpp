@@ -68,3 +68,12 @@ TEST(SemaphoreControllerMultipleInit) {
     
     controller.stopAll();
 }
+
+TEST(SemaphoreControllerSetTiming) {
+    City::getInstance().initialize(10);
+    SemaphoreController controller;
+    controller.initialize(City::getInstance(), 2, 5, 2, 6);
+    controller.setTiming(8, 3, 7);
+    EXPECT_EQ(controller.getSemaphoreCount(), 2);
+    controller.stopAll();
+}

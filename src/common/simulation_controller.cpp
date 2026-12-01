@@ -71,7 +71,13 @@ int SimulationController::run() {
 
     Logger::getInstance().info("Starting simulation...");
     is_running_ = true;
+    is_paused_ = false;
+    vehicles_paused_ = false;
     simulation_complete_ = false;
+    last_tick_time_ = std::chrono::steady_clock::now();
+    if (vehicle_manager_) {
+        vehicle_manager_->setGlobalPause(nullptr);
+    }
 
     simulation_thread_ = std::thread(&SimulationController::simulationLoop, this);
 

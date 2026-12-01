@@ -89,7 +89,7 @@ void City::initializeStreets() {
             // Calles Horizontales (Hacia el Este)
             if (x < grid_size_ - 1) {
                 auto east = getIntersectionAt(x + 1, y);
-                std::string name = (y < h_names.size()) ? h_names[y] : "Calle H-" + std::to_string(y);
+                std::string name = (static_cast<std::size_t>(y) < h_names.size()) ? h_names[y] : "Calle H-" + std::to_string(y);
                 bool is_two_way = (y % 2 == 0); // Alternamos doble sentido y un solo sentido
                 addStreet(std::make_shared<StreetSegment>(current, east, name, is_two_way));
             }
@@ -97,7 +97,7 @@ void City::initializeStreets() {
             // Calles Verticales (Hacia el Sur)
             if (y < grid_size_ - 1) {
                 auto south = getIntersectionAt(x, y + 1);
-                std::string name = (x < v_names.size()) ? v_names[x] : "Calle V-" + std::to_string(x);
+                std::string name = (static_cast<std::size_t>(x) < v_names.size()) ? v_names[x] : "Calle V-" + std::to_string(x);
                 bool is_two_way = (x % 2 != 0); // Alternamos doble sentido y un solo sentido
                 addStreet(std::make_shared<StreetSegment>(current, south, name, is_two_way));
             }

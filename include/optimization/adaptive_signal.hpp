@@ -52,6 +52,7 @@ public:
     AdaptiveSignalManager() = default;
 
     void clear();
+    void resetSignals();
     void addSignal(int64_t node_id, const Vec2d& position);
     void setMode(SignalControlMode mode);
     SignalControlMode getMode() const { return mode_; }

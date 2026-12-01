@@ -1,5 +1,6 @@
 #include "traffic/semaphore.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <shared_mutex>
@@ -38,8 +39,11 @@ void Semaphore::stop() {
     if (!running_.load()) {
         return;  // Not running
     }
-    
-    running_.store(false);
+
+    {
+        std::lock_guard<std::mutex> lk(pause_mutex_);
+        running_.store(false);
+    }
     state_cv_.notify_all();  // Wake up thread if blocked
     pause_cv_.notify_all();  // Wake up pause condition
     
@@ -83,21 +87,29 @@ void Semaphore::resumeCycle() {
     pause_cv_.notify_all();
 }
 
+void Semaphore::setTiming(int green, int yellow, int red) {
+    std::unique_lock<std::shared_mutex> lock(rw_mutex_);
+    green_duration_ = std::max(1, green);
+    yellow_duration_ = std::max(1, yellow);
+    red_duration_ = std::max(1, red);
+}
+
 void Semaphore::cycle() {
     while (running_.load()) {
-        // Green state
+        int green_sec = 0;
+        int yellow_sec = 0;
+        int red_sec = 0;
         {
             std::unique_lock<std::shared_mutex> lock(rw_mutex_);
             state_ = TrafficLightState::GREEN;
+            green_sec = green_duration_;
         }
         state_cv_.notify_all();
         
         if (!running_.load()) break;
-        std::this_thread::sleep_for(std::chrono::seconds(green_duration_));
-        
-        // Pause check
         {
             std::unique_lock<std::mutex> lk(pause_mutex_);
+            pause_cv_.wait_for(lk, std::chrono::seconds(green_sec), [this]{ return !running_.load(); });
             pause_cv_.wait(lk, [this]{ return !paused_.load() || !running_.load(); });
         }
         
@@ -105,15 +117,14 @@ void Semaphore::cycle() {
         {
             std::unique_lock<std::shared_mutex> lock(rw_mutex_);
             state_ = TrafficLightState::YELLOW;
+            yellow_sec = yellow_duration_;
         }
         state_cv_.notify_all();
         
         if (!running_.load()) break;
-        std::this_thread::sleep_for(std::chrono::seconds(yellow_duration_));
-        
-        // Pause check
         {
             std::unique_lock<std::mutex> lk(pause_mutex_);
+            pause_cv_.wait_for(lk, std::chrono::seconds(yellow_sec), [this]{ return !running_.load(); });
             pause_cv_.wait(lk, [this]{ return !paused_.load() || !running_.load(); });
         }
         
@@ -121,15 +132,14 @@ void Semaphore::cycle() {
         {
             std::unique_lock<std::shared_mutex> lock(rw_mutex_);
             state_ = TrafficLightState::RED;
+            red_sec = red_duration_;
         }
         state_cv_.notify_all();
         
         if (!running_.load()) break;
-        std::this_thread::sleep_for(std::chrono::seconds(red_duration_));
-        
-        // Pause check
         {
             std::unique_lock<std::mutex> lk(pause_mutex_);
+            pause_cv_.wait_for(lk, std::chrono::seconds(red_sec), [this]{ return !running_.load(); });
             pause_cv_.wait(lk, [this]{ return !paused_.load() || !running_.load(); });
         }
     }

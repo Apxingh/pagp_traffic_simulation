@@ -116,11 +116,11 @@ void SemaphoreController::stopAll() {
 }
 
 void SemaphoreController::setTiming(int green, int yellow, int red) {
-    // Note: This is a placeholder for future timing update functionality
-    // Currently semaphores use their initial timing values
-    (void)green;
-    (void)yellow;
-    (void)red;
+    for (auto& semaphore : semaphores_) {
+        if (semaphore) {
+            semaphore->setTiming(green, yellow, red);
+        }
+    }
 }
 
 std::size_t SemaphoreController::getSemaphoreCount() const {

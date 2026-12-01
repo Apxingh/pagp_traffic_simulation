@@ -97,58 +97,65 @@ void Vehicle::run() {
             if (!running_.load()) break;
             
             // Try to advance once
+            bool advanced = false;
             if (city_ && canAdvance(*city_, semaphore_controller_)) {
                 if (advance()) {
                     blocked_ticks_ = 0;
-                    continue;
-                }
-            }
-            
-            // Handle blocking (same as before: light check, deadlock recovery, wait time)
-            bool blocked_by_light = false;
-            if (city_ && semaphore_controller_ && path_index_ < current_path_.size()) {
-                auto next_pos = current_path_[path_index_];
-                auto semaphore = semaphore_controller_->getSemaphoreAt(next_pos);
-                if (semaphore && !semaphore->isGreen()) {
-                    blocked_by_light = true;
+                    advanced = true;
                 }
             }
 
-            if (!blocked_by_light) {
-                blocked_ticks_++;
-                
-                if (blocked_ticks_ > 15 && path_index_ < current_path_.size()) {
-                    auto node_to_avoid = current_path_[path_index_];
-                    traffic_simulation::Logger::getInstance().warning(
-                        "Vehículo " + std::to_string(id_) + " deadlock recovery. Re-calculando ruta...");
-                    auto new_path = Pathfinder::findPath(position_, destination_, *city_, node_to_avoid);
-                    if (!new_path.empty() && new_path.size() > 1) {
-                        std::lock_guard<std::mutex> lock(state_mutex_);
-                        current_path_ = new_path;
-                        path_index_ = 1;
-                        blocked_ticks_ = 0;
+            if (advanced) {
+                if (!isArrived()) {
+                    continue;
+                }
+            } else {
+                // Handle blocking (same as before: light check, deadlock recovery, wait time)
+                bool blocked_by_light = false;
+                if (city_ && semaphore_controller_ && path_index_ < current_path_.size()) {
+                    auto next_pos = current_path_[path_index_];
+                    auto semaphore = semaphore_controller_->getSemaphoreAt(next_pos);
+                    if (semaphore && !semaphore->isGreen()) {
+                        blocked_by_light = true;
                     }
                 }
-            }
-            
-            if (!is_waiting_.load()) {
-                wait_start_ = std::chrono::steady_clock::now();
-                is_waiting_ = true;
-            }
-            // Event-driven wait: sleep until light turns green, then re-evaluate.
-            // Falls back to a short sleep only when blocked by intersection occupancy
-            // (the 500ms try_lock_for in advance() already handles that timeout).
-            if (semaphore_controller_ && path_index_ < current_path_.size()) {
-                auto next_pos = current_path_[path_index_];
-                auto sem = semaphore_controller_->getSemaphoreAt(next_pos);
-                if (sem && !sem->isGreen()) {
-                    sem->waitForGreen();  // shared_lock + condition_variable_any
-                    continue;             // re-enter loop and retry canAdvance
+
+                if (!blocked_by_light) {
+                    blocked_ticks_++;
+                    
+                    if (blocked_ticks_ > 15 && path_index_ < current_path_.size()) {
+                        auto node_to_avoid = current_path_[path_index_];
+                        traffic_simulation::Logger::getInstance().warning(
+                            "Vehículo " + std::to_string(id_) + " deadlock recovery. Re-calculando ruta...");
+                        auto new_path = Pathfinder::findPath(position_, destination_, *city_, node_to_avoid);
+                        if (!new_path.empty() && new_path.size() > 1) {
+                            std::lock_guard<std::mutex> lock(state_mutex_);
+                            current_path_ = new_path;
+                            path_index_ = 1;
+                            blocked_ticks_ = 0;
+                        }
+                    }
                 }
+                
+                if (!is_waiting_.load()) {
+                    wait_start_ = std::chrono::steady_clock::now();
+                    is_waiting_ = true;
+                }
+                // Event-driven wait: sleep until light turns green, then re-evaluate.
+                // Falls back to a short sleep only when blocked by intersection occupancy
+                // (the 500ms try_lock_for in advance() already handles that timeout).
+                if (semaphore_controller_ && path_index_ < current_path_.size()) {
+                    auto next_pos = current_path_[path_index_];
+                    auto sem = semaphore_controller_->getSemaphoreAt(next_pos);
+                    if (sem && !sem->isGreen()) {
+                        sem->waitForGreen();  // shared_lock + condition_variable_any
+                        continue;             // re-enter loop and retry canAdvance
+                    }
+                }
+                // Intersection is occupied by another vehicle (light is green but lock failed).
+                // Short sleep before retry; try_lock_for already backed off 500ms in advance().
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
-            // Intersection is occupied by another vehicle (light is green but lock failed).
-            // Short sleep before retry; try_lock_for already backed off 500ms in advance().
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
 
         else if (current_state == traffic_simulation::VehicleState::MOVING) {

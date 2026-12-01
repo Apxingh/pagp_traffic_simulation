@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef NO_SFML
 #include <SFML/Graphics.hpp>
+#endif
 #include <string>
 #include <memory>
 #include <vector>
@@ -37,6 +39,7 @@ struct VehicleRenderInfo {
           is_waiting(false), angle(ang) {}
 };
 
+#ifndef NO_SFML
 class SimulationWindow {
 public:
     SimulationWindow();
@@ -117,5 +120,6 @@ private:
 
     sf::Color getTrafficLightColor(int x, int y);
 };
+#endif
 
 } // namespace gui

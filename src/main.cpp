@@ -9,9 +9,10 @@
 #include "vehicle/pathfinder.hpp"
 #include "common/logger.hpp"
 #include "common/constants.hpp"
+#ifndef NO_SFML
 #include "gui/simulation_window.hpp"
+#endif
 #include "parallel/engine_service.hpp"
-using namespace traffic_simulation;
 
 #include <iostream>
 #include <string>
@@ -33,6 +34,9 @@ void printUsage(const char* program_name) {
     std::cout << "Usage: " << program_name << " [options]\n"
               << "Options:\n"
               << "  --no-gui           Run in headless mode without GUI\n"
+              << "  --engine-service   Run JSON-lines IPC engine service for the web dashboard\n"
+              << "  --network FILE     GeoJSON road network file (used with --engine-service)\n"
+              << "  --threads N        Number of OpenMP worker threads\n"
               << "  --vehicles N       Number of vehicles (default: " << constants::DEFAULT_VEHICLE_COUNT << ")\n"
               << "  --grid N           Grid size NxN (default: " << constants::DEFAULT_GRID_SIZE << ")\n"
               << "  --green N          Green light duration in seconds (default: " << constants::DEFAULT_GREEN_DURATION << ")\n"
@@ -100,6 +104,13 @@ traffic_simulation::SimulationConfig parseArguments(int argc, char* argv[]) {
             config.cell_size = cell_size;
         } else if (arg == "--routes" && i + 1 < argc) {
             config.routes_file = argv[++i];
+        } else if (arg == "--threads" && i + 1 < argc) {
+            int threads = std::max(1, std::atoi(argv[++i]));
+#ifdef _OPENMP
+            omp_set_num_threads(threads);
+#else
+            (void)threads;
+#endif
         } else if (arg == "--benchmark") {
             config.run_benchmark = true;
         } else {
@@ -136,6 +147,7 @@ int runHeadless(traffic_simulation::SimulationController& controller) {
     return 0;
 }
 
+#ifndef NO_SFML
 /**
  * @brief Run simulation with GUI
  */
@@ -169,6 +181,7 @@ int runWithGUI(traffic_simulation::SimulationController& controller,
     // When window is closed, simulation will stop
     return 0;
 }
+#endif
 
 /**
  * @brief Ejecuta una prueba de rendimiento comparando el cálculo de rutas
@@ -236,6 +249,12 @@ int main(int argc, char* argv[]) {
             break;
         }
     }
+#ifdef NO_SFML
+    if (!headless_mode) {
+        std::cout << "Note: SFML GUI is not compiled in this build; running in headless mode (--no-gui).\n";
+        headless_mode = true;
+    }
+#endif
 
     // Apply defaults if not set via command line
     if (config.grid_size <= 0) {
@@ -273,11 +292,16 @@ int main(int argc, char* argv[]) {
     }
 
     int exit_code;
+#ifndef NO_SFML
     if (headless_mode) {
         exit_code = runHeadless(controller);
     } else {
         exit_code = runWithGUI(controller, config);
     }
+#else
+    (void)headless_mode;
+    exit_code = runHeadless(controller);
+#endif
 
     std::cout << "Simulation terminated with exit code: " << exit_code << "\n";
     return exit_code;

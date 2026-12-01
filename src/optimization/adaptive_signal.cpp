@@ -89,6 +89,20 @@ void AdaptiveSignalManager::clear() {
     signals_.clear();
 }
 
+void AdaptiveSignalManager::resetSignals() {
+    for (auto& [id, sig] : signals_) {
+        (void)id;
+        sig.current_phase = SignalPhase::NORTH_SOUTH_GREEN;
+        sig.time_in_phase = 0.0;
+        sig.queue_ns = 0;
+        sig.queue_ew = 0;
+        sig.emergency_approaching_ns = false;
+        sig.emergency_approaching_ew = false;
+        sig.webster_green_ns = sig.fixed_green;
+        sig.webster_green_ew = sig.fixed_green;
+    }
+}
+
 void AdaptiveSignalManager::addSignal(int64_t node_id, const Vec2d& position) {
     IntersectionSignal sig;
     sig.node_id = node_id;
@@ -126,8 +140,8 @@ void AdaptiveSignalManager::updateQueues(const std::vector<SpatialEntity>& entit
                     else sig.queue_ew++;
                 }
 
-                // Emergency detection: ambulance/fire vehicle with siren
-                if (e.is_emergency && e.speed > 0.5) {
+                // Emergency detection: ambulance/fire vehicle with siren (even if queued)
+                if (e.is_emergency) {
                     if (is_ns) sig.emergency_approaching_ns = true;
                     else sig.emergency_approaching_ew = true;
                 }

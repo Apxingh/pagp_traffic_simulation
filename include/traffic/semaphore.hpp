@@ -89,6 +89,11 @@ public:
      * @brief Resume the semaphore cycle
      */
     void resumeCycle();
+
+    /**
+     * @brief Update green, yellow, and red phase durations (in seconds)
+     */
+    void setTiming(int green, int yellow, int red);
 private:
     /**
      * @brief Internal state machine loop that cycles through traffic light states
